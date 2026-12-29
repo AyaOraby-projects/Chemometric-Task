@@ -110,27 +110,4 @@ Starch/SUM passes only narrowly. The limit is half the standard deviation of the
 
 **Large errors need investigating.** The worst case missed TLC/SUM by about 17 points on one scanner, while the other scanners did not show a similar error.
 
-## Requirements
 
-Python 3.12 and these packages:
-
-```bash
-pip install numpy pandas scipy scikit-learn openpyxl joblib matplotlib seaborn plotly jupyterlab
-```
-
-## Getting started
-
-Open `NIR_Chemometrics_Complete_Analysis.ipynb` in Jupyter and run all cells in order. The notebook produces the predictions, a saved model and an interactive report.
-
-## Limitations
-
-- The study uses only 24 labelled samples, so the results are provisional.
-- The reported errors may be slightly optimistic, because the same folds were used to choose the model.
-- One scanner (74) has no independent accuracy test.
-- Some predictions for unlabelled samples are negative and should not be used without follow-up.
-
-## Next steps
-
-- Collect more reference samples, especially for Starch/SUM.
-- Test the calibration independently on further scanners.
-- Replace the project limit with a tolerance agreed with the people who will use the results.
