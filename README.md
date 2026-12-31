@@ -1,113 +1,136 @@
-# NIR Calibration and Transfer Across Scanners
+# NIR Calibration Transfer Across Scanners
 
-Estimating `TLC/SUM` and `Starch/SUM` from near-infrared (NIR) light, and checking whether a model built on some scanners can be trusted on another.
+Predicts `TLC/SUM` and `Starch/SUM` (percentage scale) from near-infrared reflectance spectra, and tests whether a calibration built on five scanners works on another one.
 
-## Introduction
+## Contents
+- [Recommendation](#recommendation)
+- [Data](#data)
+- [Method](#method)
+- [Results](#results)
+- [Blind predictions](#blind-predictions)
+- [Limitations](#limitations)
+- [Getting started](#getting-started)
+- [Project structure](#project-structure)
 
-Laboratory chemical analysis takes time and uses up resources. NIR spectroscopy is fast: a scanner shines light on a sample and records how much is reflected. A calibration model then turns that spectrum into a concentration.
+## Recommendation
+Use the **original calibration without bias correction**: SNV + PLS for TLC/SUM and raw PLS for Starch/SUM. Treat this as provisional.
 
-The difficulty is that no two scanners read exactly alike. A model that works well on one instrument may drift on another, and rebuilding it for every new device is expensive.
+**Main limitation:** scanner 74 has no independent accuracy test, and only 24 samples are labelled.
 
-## Why this project is needed
-
-It answers four practical questions:
-
-1. Can NIR spectra predict these two values well enough to be useful?
-2. Does the model still work on a scanner it was not trained on?
-3. Can a few standard samples correct the difference between scanners?
-4. How can we tell when a prediction should not be trusted?
-
-## The task
-
-Build a model that reads an NIR spectrum and estimates `TLC/SUM` and `Starch/SUM`, both expressed in percentage points. The work has five parts:
-
-1. **Calibrate** on five source scanners (3, 4, 11, 22 and 52).
-2. **Validate** the model on samples it has not seen.
-3. **Transfer** it to scanner 41, using no more than six standard samples.
-4. **Decide** whether the result is good enough, needs correction or needs more reference samples.
-5. **Predict** the unlabelled (blind) samples, including on scanner 74, and flag doubtful results.
-
-## Concepts explained
-
-### The measurements
-
-| Concept | Meaning |
+## Data
+| Item | Description |
 |---|---|
-| NIR spectroscopy | Measuring how a material reflects near-infrared light |
-| Reflectance | The share of light sent back, compared with a reference surface, in percent |
-| Wavenumber | The position in the light spectrum, in cm⁻¹ |
-| Spectrum | The 257 reflectance values from one scan |
-| Reference value | The known value of a sample, used to teach and test the model |
-| Repeat | One of three scans of the same sample on the same scanner |
-| Blind sample | A sample with no reference value |
+| Spectra | 7 CSV files, one per scanner, 257 reflectance channels |
+| Readings | 30 samples × 3 repeats = 90 per scanner |
+| Reference values | `Reference values.xlsx`, 24 labelled samples |
+| Blind samples | 2, 4, 13, 18, 21, 27 |
+| Reading ID | `303` means sample 30, repeat 3 |
+| Shared grid | 3921.57 to 7407.35 cm⁻¹, 257 points, linear interpolation |
 
-### Building the model
-
-| Concept | Meaning |
+| Scanners | Role |
 |---|---|
-| Chemometrics | Using statistics to get chemical information from measurements |
-| Calibration | A model that turns a spectrum into a concentration |
-| PLS (Partial Least Squares) | A regression method that compresses many related channels into a few components |
-| Component | One of those compressed patterns. Too few miss information, too many fit noise |
-| SNV (Standard Normal Variate) | Centers and scales each spectrum to reduce differences in brightness |
-| Baseline | A very simple model, here the training average, that a useful model must beat |
+| 3, 4, 11, 22, 52 | Source (training) |
+| 41 | Calibration transfer test |
+| 74 | Final prediction |
 
-### Testing the model
+The audit found no missing, unexpected or duplicate readings and no non-positive reflectance. Values above 100% are kept, since a sample can reflect more than the reference tile. Raw data are not included in this repository.
 
-| Concept | Meaning |
-|---|---|
-| Training and validation | Data used to build the model, and separate data used to test it |
-| Cross-validation | Repeating that split so that every sample is tested once |
-| Grouped split | Keeping all scans of one sample on the same side of the split |
-| Data leakage | Information from the test data reaching training, which makes results look too good |
-| RMSEP | Typical prediction error, giving more weight to large misses. Lower is better |
-| MAE | Average size of the error. Lower is better |
-| Signed error | Prediction minus reference, showing over- or under-estimation |
-| Residual | The error of a single prediction |
+## Method
+1. **Preprocessing:** the three repeats are averaged. SNV (standard normal variate) normalises each spectrum using only its own mean and standard deviation.
+2. **Models:** training-mean baseline, PLS, and SNV + PLS. The number of components (1 to 12) is tuned by grouped 5-fold cross-validation inside the training data.
+3. **Validation:** 24-fold leave-one-physical-sample-out. All repeats and scanners of a sample stay together.
+4. **Transfer:** up to six standards are chosen with the Kennard-Stone method from source spectra. The bias offset is the mean paired difference between the new scanner and the source scanners.
+5. **Decision rule:** RMSEP on scanner 41 must be at most half the reference standard deviation. Bias correction is used only if the 95% bootstrap interval for the change in MAE is entirely below zero. These limits are project assumptions, not supplied tolerances.
+6. **Review flag:** set when repeats disagree strongly, the spectrum shape is unusual (PCA residual from 8 components), or a prediction falls outside 0 to 100.
 
-### Moving to another scanner
+## Results
+All errors are in percentage points, on held-out samples.
 
-| Concept | Meaning |
-|---|---|
-| Calibration transfer | Making a model work on a different instrument |
-| Standard sample | A sample measured on both the old and new scanners to compare them |
-| Kennard-Stone | A way of picking standards that differ as much as possible from each other |
-| Bias correction | Subtracting the average shift between scanners from the predictions |
-
-### Trusting the results
-
-| Concept | Meaning |
-|---|---|
-| Bootstrap | Resampling the samples many times to see how much a result could vary |
-| 95% confidence interval | A range showing the uncertainty. If it includes zero, an improvement is not established |
-| PCA residual | The part of a spectrum unlike the patterns seen in training |
-| Review flag | A warning that a measurement or prediction should be checked |
-
-## Approach
-
-- **Calibration** with Partial Least Squares (PLS), tested with and without SNV preprocessing.
-- **Fair validation**, holding out one physical sample at a time so that copies of it never appear in training.
-- **Calibration transfer**, using six standard samples to estimate and remove the offset of a new scanner.
-- **Uncertainty**, using a bootstrap to test whether an improvement is real or just chance.
-- **Safety checks** that flag unusual measurements for review.
-
-## Key insights
-
-**No single preprocessing wins.** SNV improved TLC/SUM (RMSEP 4.84 against 5.96 on the source scanners) but made Starch/SUM slightly worse (5.62 against 5.30).
-
-**Data leakage can badly mislead.** Splitting scans at random gave a TLC/SUM error of 4.00. Keeping each sample together gave 8.12. The first number looks far better, but it is not real performance.
-
-**The calibration transferred within the project limits.** On scanner 41, the error was:
-
-| Target | Model | RMSEP | Limit |
+### Model selection (mean RMSEP, source scanners)
+| Target | PLS | SNV + PLS | Chosen |
 |---|---|---|---|
-| TLC/SUM | SNV + PLS | 4.88 | 7.74 |
-| Starch/SUM | PLS | 6.08 | 6.35 |
+| TLC/SUM | 5.96 | **4.84** | SNV + PLS |
+| Starch/SUM | **5.30** | 5.62 | PLS |
 
-Starch/SUM passes only narrowly. The limit is half the standard deviation of the reference values, a choice made for this project.
+### Transfer to scanner 41 (RMSEP)
+| Target | Mean baseline | Original | Bias-corrected | Limit |
+|---|---|---|---|---|
+| TLC/SUM | 15.82 | 4.88 | 4.60 | 7.74 |
+| Starch/SUM | 12.98 | 6.08 | 5.68 | 6.35 |
 
-**Bias correction was not clearly helpful.** It lowered the error slightly, but the uncertainty intervals included zero, so the original calibration was kept.
+### Is bias correction worth it?
+| Target | MAE change | 95% interval |
+|---|---|---|
+| TLC/SUM | -0.14 | -0.89 to 0.64 |
+| Starch/SUM | -0.21 | -0.86 to 0.41 |
 
-**Large errors need investigating.** The worst case missed TLC/SUM by about 17 points on one scanner, while the other scanners did not show a similar error.
+Both intervals include zero, so a benefit is not established. Removing one standard moves the offset by at most 0.57 (TLC) and 0.87 (Starch).
 
+### Data leakage check
+Fixed 8-component PLS, one split.
 
+| Target | Random scan split (wrong) | Grouped by sample |
+|---|---|---|
+| TLC/SUM | 4.00 | 8.12 |
+| Starch/SUM | 3.78 | 6.05 |
+
+### Largest error
+Sample 25 on scanner 22, TLC/SUM: predicted 20.31 against a reference of 3.43. The other scanners do not show a similar error, which points to an instrument-specific problem. The review rule did **not** flag it.
+
+## Blind predictions
+[`results/predictions.csv`](results/predictions.csv) has 42 rows (6 samples × 7 scanners):
+
+```
+scanner_id,sample_id,TLC/SUM,Starch/SUM,review
+```
+
+`review = 1` means at least one prediction needs checking. Ten rows are flagged: all six from scanner 74, and sample 2 on scanners 3, 4, 11 and 41.
+
+Sample 2 has negative Starch/SUM on scanners 3, 4, 11, 41 and 74. These are not valid concentrations. Its values on scanners 22 and 52 (1.39 and 3.95) are not flagged but should be checked too.
+
+## Limitations
+- The labelled set is small (24 samples).
+- The model type was chosen on the same folds that report its error, so errors are probably optimistic.
+- The bootstrap result applies to scanner 41 with these samples only.
+- Blind-set accuracy cannot be measured without reference values.
+- Passing the review rule does not guarantee an accurate prediction.
+
+## Getting started
+Requires Python 3.12.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+pytest -q                        # tests, no data needed
+python build_report.py           # rebuild CSV and report from saved notebook outputs
+```
+
+To reproduce the analysis, copy `Scanner_{3,4,11,22,41,52,74}.csv` and `Reference values.xlsx` into `data/raw/`, then run:
+
+```bash
+jupyter nbconvert --to notebook --execute NIR_Chemometrics_Complete_Analysis_Arabic.ipynb --output-dir outputs --output executed.ipynb --ExecutePreprocessor.timeout=1200
+```
+
+This creates `models/model.joblib` and the files in `outputs/`. Predict one sample without retraining:
+
+```bash
+python inference.py models/model.joblib data/raw/Scanner_41.csv 2
+```
+
+Only load `.joblib` files you trust. See [`Instructions.md`](Instructions.md) for details.
+
+## Project structure
+```
+.
+├── NIR_Chemometrics_Complete_Analysis_Arabic.ipynb   # analysis (English and Arabic)
+├── inference.py          # loading and prediction
+├── build_report.py       # CSV and report from saved outputs
+├── requirements.txt      # pinned dependencies
+├── Instructions.md
+├── data/raw/             # input files (ignored by git)
+├── results/
+│   ├── predictions.csv
+│   └── report.html       # offline interactive report (download, then open)
+└── tests/test_project.py
+```
